@@ -49,6 +49,42 @@ function showError(error: unknown): void {
   errorElement.textContent = message;
 }
 
+async function authenticate(discordSdk: DiscordSDK, clientId: string): Promise<void> {
+  const { code } = await discordSdk.commands.authorize({
+    client_id: clientId,
+    response_type: "code",
+    prompt: "none",
+    scope: ["identify", "guilds.members.read"],
+  });
+
+  const response = await fetch("/api/auth/token", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ code }),
+  });
+
+  const data: unknown = await response.json();
+
+  if (!response.ok) {
+    throw new Error(JSON.stringify(data));
+  }
+
+  if (
+    typeof data !== "object" ||
+    data == null ||
+    !("access_token" in data) ||
+    typeof data.access_token !== "string"
+  ) {
+    throw new Error("Server returned an invalid token response.");
+  }
+
+  await discordSdk.commands.authenticate({
+    access_token: data.access_token,
+  });
+}
+
 async function main(): Promise<void> {
   const clientId = import.meta.env.VITE_DISCORD_CLIENT_ID;
 
@@ -65,6 +101,9 @@ async function main(): Promise<void> {
   setText("sdk-version", discordSdk.sdkVersion);
 
   await discordSdk.ready();
+  statusElement.textContent = "Authenticating with Discord...";
+
+  await authenticate(discordSdk, clientId);
   statusElement.textContent = "Connected to Discord.";
 
   const { participants } = await discordSdk.commands.getActivityInstanceConnectedParticipants();

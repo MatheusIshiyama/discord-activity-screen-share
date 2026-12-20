@@ -1,5 +1,7 @@
 import { DiscordSDK, Events } from "@discord/embedded-app-sdk";
 import "./style.css";
+import { startSharePage } from "./share";
+import { startViewer } from "./viewer";
 
 type Participant = {
   id: string;
@@ -85,6 +87,39 @@ async function authenticate(discordSdk: DiscordSDK, clientId: string): Promise<v
   });
 }
 
+async function setupShareButton(discordSdk: DiscordSDK): Promise<void> {
+  const button = getElement("share-button") as HTMLButtonElement;
+  const videoStatus = getElement("video-status");
+
+  button.addEventListener("click", () => {
+    void (async () => {
+      try {
+        const response = await fetch("/api/config");
+        const data: unknown = await response.json();
+        const publicUrl =
+          typeof data === "object" &&
+          data != null &&
+          "public_url" in data &&
+          typeof data.public_url === "string"
+            ? data.public_url
+            : null;
+
+        if (publicUrl == null || publicUrl === "") {
+          videoStatus.textContent = "Set PUBLIC_URL in server/.env to open the share page.";
+          return;
+        }
+
+        await discordSdk.commands.openExternalLink({
+          url: `${publicUrl}/share?room=${encodeURIComponent(discordSdk.instanceId)}`,
+        });
+      } catch (error) {
+        videoStatus.textContent =
+          error instanceof Error ? error.message : JSON.stringify(error);
+      }
+    })();
+  });
+}
+
 async function main(): Promise<void> {
   const clientId = import.meta.env.VITE_DISCORD_CLIENT_ID;
 
@@ -105,6 +140,8 @@ async function main(): Promise<void> {
 
   await authenticate(discordSdk, clientId);
   statusElement.textContent = "Connected to Discord.";
+  await setupShareButton(discordSdk);
+  startViewer(discordSdk.instanceId);
 
   const { participants } = await discordSdk.commands.getActivityInstanceConnectedParticipants();
   renderParticipants(participants);
@@ -114,4 +151,11 @@ async function main(): Promise<void> {
   });
 }
 
-main().catch(showError);
+if (window.location.pathname === "/share") {
+  getElement("viewer-section").hidden = true;
+  getElement("share-section").hidden = false;
+  statusElement.textContent = "External share page.";
+  startSharePage();
+} else {
+  main().catch(showError);
+}

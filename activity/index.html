@@ -33,6 +33,18 @@
         </div>
       </dl>
 
+      <section id="viewer-section">
+        <canvas id="screen" width="1280" height="720"></canvas>
+        <p id="video-status">Waiting for a shared screen...</p>
+        <button id="share-button" type="button">Share my screen</button>
+      </section>
+
+      <section id="share-section" hidden>
+        <button id="start-share-button" type="button">Start sharing</button>
+        <button id="stop-share-button" type="button" hidden>Stop sharing</button>
+        <p id="share-status">Ready to share this screen to the Activity.</p>
+      </section>
+
       <h2>Participants</h2>
       <ul id="participants"></ul>
       <p id="error" role="alert"></p>

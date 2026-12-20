@@ -5,6 +5,7 @@ pub struct Config {
     pub discord_client_id: String,
     pub discord_client_secret: String,
     pub port: u16,
+    pub public_url: Option<String>,
 }
 
 impl Config {
@@ -18,10 +19,16 @@ impl Config {
             .parse::<u16>()
             .map_err(|_| "PORT must be a valid port number".to_string())?;
 
+        let public_url = env::var("PUBLIC_URL")
+            .ok()
+            .map(|value| value.trim().trim_end_matches('/').to_string())
+            .filter(|value| !value.is_empty());
+
         Ok(Self {
             discord_client_id,
             discord_client_secret,
             port,
+            public_url,
         })
     }
 }

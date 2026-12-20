@@ -1,15 +1,33 @@
 mod auth;
 mod config;
+mod relay;
 
 use std::net::SocketAddr;
 
-use axum::{routing::post, Router};
+use axum::{
+    extract::State,
+    routing::{get, post},
+    Json, Router,
+};
 use config::Config;
+use serde::Serialize;
 
 #[derive(Clone)]
 pub struct AppState {
     config: Config,
     http_client: reqwest::Client,
+    relay: relay::RelayState,
+}
+
+#[derive(Serialize)]
+struct PublicConfig {
+    public_url: Option<String>,
+}
+
+async fn public_config(State(state): State<AppState>) -> Json<PublicConfig> {
+    Json(PublicConfig {
+        public_url: state.config.public_url.clone(),
+    })
 }
 
 #[tokio::main]
@@ -23,10 +41,13 @@ async fn main() {
     let state = AppState {
         config,
         http_client: reqwest::Client::new(),
+        relay: relay::RelayState::default(),
     };
 
     let app = Router::new()
         .route("/api/auth/token", post(auth::exchange_token))
+        .route("/api/config", get(public_config))
+        .route("/ws", get(relay::relay))
         .with_state(state);
 
     let address = SocketAddr::from(([127, 0, 0, 1], port));

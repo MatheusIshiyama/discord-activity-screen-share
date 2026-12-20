@@ -1,6 +1,7 @@
 mod auth;
 mod config;
 mod relay;
+mod session;
 
 use std::net::SocketAddr;
 
@@ -47,6 +48,7 @@ async fn main() {
     let app = Router::new()
         .route("/api/auth/token", post(auth::exchange_token))
         .route("/api/config", get(public_config))
+        .route("/api/share-link", post(auth::share_link))
         .route("/ws", get(relay::relay))
         .with_state(state);
 

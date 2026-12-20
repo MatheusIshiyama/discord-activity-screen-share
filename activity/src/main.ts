@@ -51,7 +51,7 @@ function showError(error: unknown): void {
   errorElement.textContent = message;
 }
 
-async function authenticate(discordSdk: DiscordSDK, clientId: string): Promise<void> {
+async function authenticate(discordSdk: DiscordSDK, clientId: string): Promise<string> {
   const { code } = await discordSdk.commands.authorize({
     client_id: clientId,
     response_type: "code",
@@ -64,20 +64,26 @@ async function authenticate(discordSdk: DiscordSDK, clientId: string): Promise<v
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ code, guild_id: discordSdk.guildId, instance_id: discordSdk.instanceId }),
   });
 
   const data: unknown = await response.json();
 
   if (!response.ok) {
-    throw new Error(JSON.stringify(data));
+    throw new Error(
+      typeof data === "object" && data != null && "error" in data && typeof data.error === "string"
+        ? data.error
+        : JSON.stringify(data),
+    );
   }
 
   if (
     typeof data !== "object" ||
     data == null ||
     !("access_token" in data) ||
-    typeof data.access_token !== "string"
+    typeof data.access_token !== "string" ||
+    !("session_token" in data) ||
+    typeof data.session_token !== "string"
   ) {
     throw new Error("Server returned an invalid token response.");
   }
@@ -85,9 +91,11 @@ async function authenticate(discordSdk: DiscordSDK, clientId: string): Promise<v
   await discordSdk.commands.authenticate({
     access_token: data.access_token,
   });
+
+  return data.session_token;
 }
 
-async function setupShareButton(discordSdk: DiscordSDK): Promise<void> {
+async function setupShareButton(discordSdk: DiscordSDK, sessionToken: string): Promise<void> {
   const button = getElement("share-button") as HTMLButtonElement;
   const videoStatus = getElement("video-status");
 
@@ -109,8 +117,26 @@ async function setupShareButton(discordSdk: DiscordSDK): Promise<void> {
           return;
         }
 
+        const shareResponse = await fetch("/api/share-link", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session_token: sessionToken }),
+        });
+        const shareData: unknown = await shareResponse.json();
+        if (!shareResponse.ok) throw new Error(JSON.stringify(shareData));
+        if (
+          typeof shareData !== "object" ||
+          shareData == null ||
+          !("publisher_token" in shareData) ||
+          typeof shareData.publisher_token !== "string" ||
+          !("room" in shareData) ||
+          typeof shareData.room !== "string"
+        ) {
+          throw new Error("Server returned an invalid share link response.");
+        }
+
         await discordSdk.commands.openExternalLink({
-          url: `${publicUrl}/share?room=${encodeURIComponent(discordSdk.instanceId)}`,
+          url: `${publicUrl}/share?room=${encodeURIComponent(shareData.room)}&token=${encodeURIComponent(shareData.publisher_token)}`,
         });
       } catch (error) {
         videoStatus.textContent =
@@ -138,10 +164,10 @@ async function main(): Promise<void> {
   await discordSdk.ready();
   statusElement.textContent = "Authenticating with Discord...";
 
-  await authenticate(discordSdk, clientId);
+  const sessionToken = await authenticate(discordSdk, clientId);
   statusElement.textContent = "Connected to Discord.";
-  await setupShareButton(discordSdk);
-  startViewer(discordSdk.instanceId);
+  await setupShareButton(discordSdk, sessionToken);
+  startViewer(discordSdk.instanceId, sessionToken);
 
   const { participants } = await discordSdk.commands.getActivityInstanceConnectedParticipants();
   renderParticipants(participants);

@@ -12,9 +12,12 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 
-use crate::AppState;
+use crate::{
+    session::{self, Claims, PUBLISHER_PURPOSE, VIEWER_PURPOSE},
+    AppState,
+};
 
 #[derive(Clone)]
 enum RelayMessage {
@@ -28,10 +31,16 @@ struct RoomCache {
     keyframe: Option<Vec<u8>>,
 }
 
+struct PublisherHandle {
+    id: u64,
+    close: Option<oneshot::Sender<()>>,
+}
+
 #[derive(Clone)]
 struct Room {
     sender: broadcast::Sender<RelayMessage>,
     cache: Arc<Mutex<RoomCache>>,
+    publishers: Arc<Mutex<HashMap<String, PublisherHandle>>>,
 }
 
 #[derive(Clone, Default)]
@@ -43,6 +52,7 @@ pub struct RelayState {
 pub struct RelayQuery {
     room: String,
     role: String,
+    token: Option<String>,
 }
 
 pub async fn relay(
@@ -50,14 +60,37 @@ pub async fn relay(
     Query(query): Query<RelayQuery>,
     State(state): State<AppState>,
 ) -> Response {
-    ws.on_upgrade(move |socket| handle_socket(socket, query, state.relay))
+    let purpose = if query.role == "publisher" {
+        PUBLISHER_PURPOSE
+    } else {
+        VIEWER_PURPOSE
+    };
+    let claims = query.token.as_deref().and_then(|token| {
+        session::verify(
+            &state.config.discord_client_secret,
+            token,
+            purpose,
+            &query.room,
+        )
+    });
+
+    let Some(claims) = claims else {
+        return axum::response::Response::builder()
+            .status(axum::http::StatusCode::FORBIDDEN)
+            .body(axum::body::Body::from(
+                "Invalid or expired session token. Reopen the Activity.",
+            ))
+            .expect("static forbidden response");
+    };
+
+    ws.on_upgrade(move |socket| handle_socket(socket, query, claims, state.relay))
 }
 
-async fn handle_socket(socket: WebSocket, query: RelayQuery, relay: RelayState) {
+async fn handle_socket(socket: WebSocket, query: RelayQuery, claims: Claims, relay: RelayState) {
     let room = relay.room(&query.room);
 
     if query.role == "publisher" {
-        handle_publisher(socket, room).await;
+        handle_publisher(socket, room, claims.user_id).await;
     } else {
         handle_viewer(socket, room).await;
     }
@@ -74,31 +107,80 @@ impl RelayState {
                 Room {
                     sender,
                     cache: Arc::new(Mutex::new(RoomCache::default())),
+                    publishers: Arc::new(Mutex::new(HashMap::new())),
                 }
             })
             .clone()
     }
 }
 
-async fn handle_publisher(mut socket: WebSocket, room: Room) {
-    while let Some(Ok(message)) = socket.next().await {
-        match message {
-            Message::Text(text) => {
-                let text = text.to_string();
-                room.cache.lock().expect("room cache lock poisoned").config = Some(text.clone());
-                let _ = room.sender.send(RelayMessage::Text(text));
+async fn handle_publisher(mut socket: WebSocket, room: Room, user_id: String) {
+    static NEXT_PUBLISHER_ID: std::sync::atomic::AtomicU64 =
+        std::sync::atomic::AtomicU64::new(1);
+    let publisher_id = NEXT_PUBLISHER_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (close_sender, mut close_receiver) = oneshot::channel::<()>();
+
+    {
+        let mut publishers = room
+            .publishers
+            .lock()
+            .expect("room publishers lock poisoned");
+        if let Some(mut previous) = publishers.insert(
+            user_id.clone(),
+            PublisherHandle {
+                id: publisher_id,
+                close: Some(close_sender),
+            },
+        ) {
+            if let Some(close) = previous.close.take() {
+                let _ = close.send(());
             }
-            Message::Binary(data) => {
-                let data = data.to_vec();
-                if data.first() == Some(&1) {
-                    room.cache.lock().expect("room cache lock poisoned").keyframe =
-                        Some(data.clone());
-                }
-                let _ = room.sender.send(RelayMessage::Binary(data));
-            }
-            Message::Close(_) => break,
-            _ => {}
         }
+    }
+
+    loop {
+        tokio::select! {
+            _ = &mut close_receiver => {
+                let _ = socket
+                    .send(Message::Text(
+                        "{\"type\":\"replaced\"}" .into(),
+                    ))
+                    .await;
+                let _ = socket.close().await;
+                break;
+            }
+            incoming = socket.next() => {
+                let Some(Ok(message)) = incoming else { break };
+                match message {
+                    Message::Text(text) => {
+                        let text = text.to_string();
+                        room.cache.lock().expect("room cache lock poisoned").config = Some(text.clone());
+                        let _ = room.sender.send(RelayMessage::Text(text));
+                    }
+                    Message::Binary(data) => {
+                        let data = data.to_vec();
+                        if data.first() == Some(&1) {
+                            room.cache.lock().expect("room cache lock poisoned").keyframe =
+                                Some(data.clone());
+                        }
+                        let _ = room.sender.send(RelayMessage::Binary(data));
+                    }
+                    Message::Close(_) => break,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let mut publishers = room
+        .publishers
+        .lock()
+        .expect("room publishers lock poisoned");
+    if publishers
+        .get(&user_id)
+        .is_some_and(|handle| handle.id == publisher_id)
+    {
+        publishers.remove(&user_id);
     }
 }
 

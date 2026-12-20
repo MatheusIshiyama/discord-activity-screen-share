@@ -41,10 +41,12 @@ export function startSharePage(): void {
   const status = requiredElement<HTMLParagraphElement>("share-status");
   const startButton = requiredElement<HTMLButtonElement>("start-share-button");
   const stopButton = requiredElement<HTMLButtonElement>("stop-share-button");
-  const room = new URLSearchParams(window.location.search).get("room");
+  const params = new URLSearchParams(window.location.search);
+  const room = params.get("room");
+  const token = params.get("token");
 
-  if (room == null || room === "") {
-    status.textContent = "Missing room. Open this page from the Activity.";
+  if (room == null || room === "" || token == null || token === "") {
+    status.textContent = "Missing or expired share link. Open this page from the Activity.";
     startButton.disabled = true;
     return;
   }
@@ -100,7 +102,7 @@ export function startSharePage(): void {
 
         const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
         socket = new WebSocket(
-          `${protocol}//${window.location.host}/ws?room=${encodeURIComponent(room)}&role=publisher`,
+          `${protocol}//${window.location.host}/ws?room=${encodeURIComponent(room)}&role=publisher&token=${encodeURIComponent(token)}`,
         );
         socket.binaryType = "arraybuffer";
         await new Promise<void>((resolve, reject) => {
@@ -108,6 +110,24 @@ export function startSharePage(): void {
           socket?.addEventListener("error", () => reject(new Error("WebSocket failed.")), {
             once: true,
           });
+        });
+
+        socket.addEventListener("message", (event) => {
+          if (typeof event.data !== "string") return;
+          try {
+            const parsed: unknown = JSON.parse(event.data);
+            if (
+              typeof parsed === "object" &&
+              parsed != null &&
+              "type" in parsed &&
+              parsed.type === "replaced"
+            ) {
+              stop();
+              status.textContent = "Sharing moved to a newer tab. This tab stopped.";
+            }
+          } catch {
+            // Ignore non-JSON notices.
+          }
         });
 
         const audioTrack = stream.getAudioTracks()[0] ?? null;

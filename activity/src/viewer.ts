@@ -23,7 +23,7 @@ function isVideoConfig(value: unknown): value is VideoConfig {
   );
 }
 
-export function startViewer(room: string): void {
+export function startViewer(room: string, sessionToken: string): void {
   const canvas = document.getElementById("screen") as HTMLCanvasElement | null;
   const status = document.getElementById("video-status");
   if (canvas == null || status == null) return;
@@ -85,7 +85,7 @@ export function startViewer(room: string): void {
 
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(
-    `${protocol}//${window.location.host}/ws?room=${encodeURIComponent(room)}&role=viewer`,
+    `${protocol}//${window.location.host}/ws?room=${encodeURIComponent(room)}&role=viewer&token=${encodeURIComponent(sessionToken)}`,
   );
   socket.binaryType = "arraybuffer";
 

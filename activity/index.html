@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Discord Activity Screen Share</title>
+  </head>
+  <body>
+    <main>
+      <h1>Discord Activity Screen Share</h1>
+      <p id="status">Connecting to Discord...</p>
+
+      <dl>
+        <div>
+          <dt>Instance ID</dt>
+          <dd id="instance-id">-</dd>
+        </div>
+        <div>
+          <dt>Channel ID</dt>
+          <dd id="channel-id">-</dd>
+        </div>
+        <div>
+          <dt>Guild ID</dt>
+          <dd id="guild-id">-</dd>
+        </div>
+        <div>
+          <dt>Platform</dt>
+          <dd id="platform">-</dd>
+        </div>
+        <div>
+          <dt>SDK version</dt>
+          <dd id="sdk-version">-</dd>
+        </div>
+      </dl>
+
+      <h2>Participants</h2>
+      <ul id="participants"></ul>
+      <p id="error" role="alert"></p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

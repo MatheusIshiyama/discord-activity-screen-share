@@ -3,6 +3,9 @@ type VideoConfig = {
   codec: string;
   width: number;
   height: number;
+  audioSampleRate?: number;
+  audioChannels?: number;
+  hasAudio?: boolean;
 };
 
 function isVideoConfig(value: unknown): value is VideoConfig {
@@ -39,6 +42,20 @@ export function startViewer(room: string): void {
   let framesDecoded = 0;
   let bytesReceived = 0;
   let lastStatsAt = performance.now();
+  let audioContext: AudioContext | null = null;
+  let nextAudioTime = 0;
+  let audioSampleRate = 48000;
+  let audioChannels = 2;
+  const soundButton = document.getElementById("sound-button") as HTMLButtonElement | null;
+  soundButton?.addEventListener("click", () => {
+    void (async () => {
+      audioContext ??= new AudioContext({ sampleRate: audioSampleRate });
+      await audioContext.resume();
+      nextAudioTime = Math.max(nextAudioTime, audioContext.currentTime + 0.05);
+      soundButton.textContent = "Sound enabled";
+      soundButton.disabled = true;
+    })();
+  });
 
   const createDecoder = (): VideoDecoder =>
     new VideoDecoder({
@@ -84,6 +101,8 @@ export function startViewer(room: string): void {
         codedHeight: parsed.height,
         optimizeForLatency: true,
       });
+      audioSampleRate = parsed.audioSampleRate ?? 48000;
+      audioChannels = parsed.audioChannels ?? 2;
       configured = true;
       waitingForKeyframe = true;
       status.textContent = "Screen share connected. Waiting for video...";
@@ -95,9 +114,31 @@ export function startViewer(room: string): void {
     if (payload.byteLength <= 9) return;
 
     const isKeyframe = payload[0] === 1;
+    const isAudio = payload[0] === 2;
+    bytesReceived += payload.byteLength;
+    if (isAudio) {
+      if (audioContext == null || audioContext.state !== "running") return;
+      const sampleCount = Math.floor((payload.byteLength - 9) / 2 / audioChannels);
+      if (sampleCount <= 0) return;
+      const buffer = audioContext.createBuffer(audioChannels, sampleCount, audioSampleRate);
+      const view = new DataView(event.data);
+      for (let channel = 0; channel < audioChannels; channel += 1) {
+        const channelData = buffer.getChannelData(channel);
+        for (let index = 0; index < sampleCount; index += 1) {
+          channelData[index] = view.getInt16(9 + (index * audioChannels + channel) * 2, true) / 32768;
+        }
+      }
+      const source = audioContext.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audioContext.destination);
+      if (nextAudioTime > audioContext.currentTime + 0.5) nextAudioTime = audioContext.currentTime + 0.05;
+      const startAt = Math.max(nextAudioTime, audioContext.currentTime + 0.05);
+      source.start(startAt);
+      nextAudioTime = startAt + buffer.duration;
+      return;
+    }
     if (waitingForKeyframe && !isKeyframe) return;
     waitingForKeyframe = false;
-    bytesReceived += payload.byteLength;
 
     const timestamp = Number(new DataView(event.data).getBigUint64(1));
     decoder.decode(

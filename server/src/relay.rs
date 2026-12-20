@@ -144,10 +144,13 @@ async fn handle_viewer(socket: WebSocket, room: Room) {
                     }
                     Ok(RelayMessage::Binary(data)) => {
                         let is_keyframe = data.first() == Some(&1);
-                        if waiting_for_keyframe && !is_keyframe {
+                        let is_audio = data.first() == Some(&2);
+                        if waiting_for_keyframe && !is_keyframe && !is_audio {
                             continue;
                         }
-                        waiting_for_keyframe = false;
+                        if is_keyframe {
+                            waiting_for_keyframe = false;
+                        }
                         if sender.send(Message::Binary(data.into())).await.is_err() {
                             break;
                         }

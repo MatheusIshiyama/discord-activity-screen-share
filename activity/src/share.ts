@@ -56,24 +56,107 @@ export function startSharePage(): void {
   let encoder: VideoEncoder | null = null;
   let reader: ReadableStreamDefaultReader<VideoFrame> | null = null;
   let audioContext: AudioContext | null = null;
+  // The link token expires in 10 minutes. While sharing, the server renews
+  // it over the socket and the fresh copy lives only here, so a dropped
+  // connection can reconnect hours into a share without a new link.
+  let currentToken = token;
+  let configMessage: string | null = null;
+  let sharingStatus = "Sharing. Keep this tab open.";
+  let sharing = false;
+  let reconnectTimer: number | null = null;
+  let reconnectDelayMs = 1000;
+  let reconnectDeadlineMs: number | null = null;
+  let forceKeyframe = false;
 
-  const stop = (): void => {
+  const stop = (message = "Sharing stopped."): void => {
+    sharing = false;
+    if (reconnectTimer != null) window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
     void reader?.cancel();
     reader = null;
     encoder?.close();
     encoder = null;
-    socket?.close();
+    const currentSocket = socket;
     socket = null;
+    currentSocket?.close();
     void audioContext?.close();
     audioContext = null;
     stream?.getTracks().forEach((track) => track.stop());
     stream = null;
     startButton.hidden = false;
     stopButton.hidden = true;
-    status.textContent = "Sharing stopped.";
+    status.textContent = message;
   };
 
-  stopButton.addEventListener("click", stop);
+  const scheduleReconnect = (): void => {
+    if (!sharing || reconnectTimer != null) return;
+    // Renewal keeps at least 5 minutes of token validity at any moment, so
+    // retrying past 4 minutes of outage would only hit an expired token.
+    // Stop with a clear next step instead of looping forever.
+    reconnectDeadlineMs ??= performance.now() + 4 * 60 * 1000;
+    if (performance.now() + reconnectDelayMs > reconnectDeadlineMs) {
+      stop("Connection lost for too long and the share link expired. Open sharing again from the Activity.");
+      return;
+    }
+    status.textContent = `Connection lost. Reconnecting in ${Math.round(reconnectDelayMs / 1000)}s. Keep this tab open.`;
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      connect();
+    }, reconnectDelayMs);
+    reconnectDelayMs = Math.min(reconnectDelayMs * 2, 10000);
+  };
+
+  const connect = (): void => {
+    if (!sharing || socket != null) return;
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = new WebSocket(
+      `${protocol}//${window.location.host}/ws?room=${encodeURIComponent(room)}&role=publisher&token=${encodeURIComponent(currentToken)}`,
+    );
+    socket = ws;
+    ws.binaryType = "arraybuffer";
+
+    ws.addEventListener("open", () => {
+      if (socket !== ws) return;
+      reconnectDelayMs = 1000;
+      reconnectDeadlineMs = null;
+      if (configMessage != null) ws.send(configMessage);
+      // Viewers wait for a keyframe after a (re)connect, send one now
+      // instead of at the next 60-frame mark.
+      forceKeyframe = true;
+      status.textContent = sharingStatus;
+    });
+
+    ws.addEventListener("message", (event) => {
+      if (typeof event.data !== "string") return;
+      try {
+        const parsed: unknown = JSON.parse(event.data);
+        if (typeof parsed !== "object" || parsed == null || !("type" in parsed)) return;
+        if (parsed.type === "request-keyframe") {
+          forceKeyframe = true;
+        } else if (parsed.type === "replaced") {
+          stop("Sharing moved to a newer tab. This tab stopped.");
+        } else if (
+          parsed.type === "publisher-token" &&
+          "token" in parsed &&
+          typeof parsed.token === "string" &&
+          parsed.token !== ""
+        ) {
+          currentToken = parsed.token;
+        }
+      } catch {
+        // Ignore non-JSON notices.
+      }
+    });
+
+    // An error is always followed by close, so reconnect lives here only.
+    ws.addEventListener("close", () => {
+      if (socket !== ws) return;
+      socket = null;
+      scheduleReconnect();
+    });
+  };
+
+  stopButton.addEventListener("click", () => stop());
 
   startButton.addEventListener("click", () => {
     void (async () => {
@@ -98,40 +181,11 @@ export function startSharePage(): void {
 
         const track = stream.getVideoTracks()[0];
         if (track == null) throw new Error("No video track was captured.");
-        track.addEventListener("ended", stop);
-
-        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-        socket = new WebSocket(
-          `${protocol}//${window.location.host}/ws?room=${encodeURIComponent(room)}&role=publisher&token=${encodeURIComponent(token)}`,
-        );
-        socket.binaryType = "arraybuffer";
-        await new Promise<void>((resolve, reject) => {
-          socket?.addEventListener("open", () => resolve(), { once: true });
-          socket?.addEventListener("error", () => reject(new Error("WebSocket failed.")), {
-            once: true,
-          });
-        });
-
-        socket.addEventListener("message", (event) => {
-          if (typeof event.data !== "string") return;
-          try {
-            const parsed: unknown = JSON.parse(event.data);
-            if (
-              typeof parsed === "object" &&
-              parsed != null &&
-              "type" in parsed &&
-              parsed.type === "replaced"
-            ) {
-              stop();
-              status.textContent = "Sharing moved to a newer tab. This tab stopped.";
-            }
-          } catch {
-            // Ignore non-JSON notices.
-          }
-        });
+        track.addEventListener("ended", () => stop());
 
         const audioTrack = stream.getAudioTracks()[0] ?? null;
-        socket.send(JSON.stringify({ type: "config", codec, width: WIDTH, height: HEIGHT, audioSampleRate: 48000, audioChannels: 2, hasAudio: audioTrack != null }));
+        configMessage = JSON.stringify({ type: "config", codec, width: WIDTH, height: HEIGHT, audioSampleRate: 48000, audioChannels: 2, hasAudio: audioTrack != null });
+        sharingStatus = audioTrack == null ? "Sharing video only. Choose an entire screen or tab and enable audio sharing for sound." : "Sharing with sound. Keep this tab open.";
 
         if (audioTrack != null) {
           audioContext = new AudioContext({ sampleRate: 48000 });
@@ -202,22 +256,29 @@ export function startSharePage(): void {
         reader = processor.readable.getReader();
         startButton.hidden = true;
         stopButton.hidden = false;
-        status.textContent = audioTrack == null ? "Sharing video only. Choose an entire screen or tab and enable audio sharing for sound." : "Sharing with sound. Keep this tab open.";
+        // Capture and encode run independently of the socket. If the
+        // connection drops, frames are dropped while reconnecting and a
+        // keyframe goes out as soon as it is back.
+        sharing = true;
+        reconnectDelayMs = 1000;
+        reconnectDeadlineMs = null;
+        status.textContent = "Connecting...";
+        connect();
 
         while (reader != null) {
           const { value: frame, done } = await reader.read();
           if (done || frame == null) break;
-          if (encoder.encodeQueueSize > 3) {
+          if (encoder.encodeQueueSize > 2) {
             frame.close();
             continue;
           }
-          encoder.encode(frame, { keyFrame: frameCount % 60 === 0 });
+          encoder.encode(frame, { keyFrame: forceKeyframe || frameCount % 60 === 0 });
+          forceKeyframe = false;
           frame.close();
           frameCount += 1;
         }
       } catch (error) {
-        status.textContent = error instanceof Error ? error.message : JSON.stringify(error);
-        stop();
+        stop(error instanceof Error ? error.message : JSON.stringify(error));
       }
     })();
   });

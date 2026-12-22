@@ -14,6 +14,8 @@ pub const PUBLISHER_TTL_SECONDS: u64 = 10 * 60;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Claims {
     pub user_id: String,
+    #[serde(default)]
+    pub name: String,
     pub guild_id: Option<String>,
     pub room: String,
     pub purpose: String,
@@ -23,6 +25,7 @@ pub struct Claims {
 pub fn issue(
     client_secret: &str,
     user_id: &str,
+    name: &str,
     guild_id: Option<&str>,
     room: &str,
     purpose: &str,
@@ -30,6 +33,7 @@ pub fn issue(
 ) -> String {
     let claims = Claims {
         user_id: user_id.to_string(),
+        name: name.to_string(),
         guild_id: guild_id.map(str::to_string),
         room: room.to_string(),
         purpose: purpose.to_string(),
@@ -168,6 +172,7 @@ mod tests {
         let token = issue(
             "secret",
             "user-1",
+            "User One",
             Some("guild-1"),
             "room-1",
             VIEWER_PURPOSE,
@@ -175,6 +180,7 @@ mod tests {
         );
         let claims = verify("secret", &token, VIEWER_PURPOSE, "room-1").expect("valid token");
         assert_eq!(claims.user_id, "user-1");
+        assert_eq!(claims.name, "User One");
         assert!(verify("secret", &token, PUBLISHER_PURPOSE, "room-1").is_none());
         assert!(verify("secret", &token, VIEWER_PURPOSE, "room-2").is_none());
         assert!(verify("other", &token, VIEWER_PURPOSE, "room-1").is_none());
@@ -182,7 +188,7 @@ mod tests {
 
     #[test]
     fn expired_token_is_rejected() {
-        let token = issue("secret", "user-1", None, "room-1", VIEWER_PURPOSE, 0);
+        let token = issue("secret", "user-1", "User One", None, "room-1", VIEWER_PURPOSE, 0);
         assert!(verify("secret", &token, VIEWER_PURPOSE, "room-1").is_none());
     }
 }

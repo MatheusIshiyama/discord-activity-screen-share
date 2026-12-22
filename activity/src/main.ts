@@ -51,7 +51,10 @@ function showError(error: unknown): void {
   errorElement.textContent = message;
 }
 
-async function authenticate(discordSdk: DiscordSDK, clientId: string): Promise<string> {
+async function authenticate(
+  discordSdk: DiscordSDK,
+  clientId: string,
+): Promise<{ sessionToken: string; userId: string }> {
   const { code } = await discordSdk.commands.authorize({
     client_id: clientId,
     response_type: "code",
@@ -83,7 +86,9 @@ async function authenticate(discordSdk: DiscordSDK, clientId: string): Promise<s
     !("access_token" in data) ||
     typeof data.access_token !== "string" ||
     !("session_token" in data) ||
-    typeof data.session_token !== "string"
+    typeof data.session_token !== "string" ||
+    !("user_id" in data) ||
+    typeof data.user_id !== "string"
   ) {
     throw new Error("Server returned an invalid token response.");
   }
@@ -92,14 +97,19 @@ async function authenticate(discordSdk: DiscordSDK, clientId: string): Promise<s
     access_token: data.access_token,
   });
 
-  return data.session_token;
+  return { sessionToken: data.session_token, userId: data.user_id };
 }
 
-async function setupShareButton(discordSdk: DiscordSDK, sessionToken: string): Promise<void> {
+function setupShareButton(discordSdk: DiscordSDK, sessionToken: string): (sharing: boolean) => void {
   const button = getElement("share-button") as HTMLButtonElement;
   const videoStatus = getElement("video-status");
+  let sharing = false;
 
   button.addEventListener("click", () => {
+    if (sharing) {
+      videoStatus.textContent = "You are already sharing. Stop it from the share tab.";
+      return;
+    }
     void (async () => {
       try {
         const response = await fetch("/api/config");
@@ -144,6 +154,11 @@ async function setupShareButton(discordSdk: DiscordSDK, sessionToken: string): P
       }
     })();
   });
+  return (isSharing: boolean) => {
+    sharing = isSharing;
+    button.textContent = isSharing ? "Sharing" : "Share my screen";
+    button.disabled = isSharing;
+  };
 }
 
 async function main(): Promise<void> {
@@ -164,10 +179,10 @@ async function main(): Promise<void> {
   await discordSdk.ready();
   statusElement.textContent = "Authenticating with Discord...";
 
-  const sessionToken = await authenticate(discordSdk, clientId);
+  const { sessionToken, userId } = await authenticate(discordSdk, clientId);
   statusElement.textContent = "Connected to Discord.";
-  await setupShareButton(discordSdk, sessionToken);
-  startViewer(discordSdk.instanceId, sessionToken);
+  const setSharing = setupShareButton(discordSdk, sessionToken);
+  startViewer(discordSdk.instanceId, sessionToken, userId, setSharing);
 
   const { participants } = await discordSdk.commands.getActivityInstanceConnectedParticipants();
   renderParticipants(participants);

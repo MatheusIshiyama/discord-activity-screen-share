@@ -19,6 +19,8 @@ pub struct TokenRequest {
 pub struct TokenResponse {
     access_token: String,
     session_token: String,
+    user_id: String,
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +47,19 @@ struct DiscordTokenResponse {
 #[derive(Deserialize)]
 struct DiscordUser {
     id: String,
+    username: String,
+    global_name: Option<String>,
+}
+
+impl DiscordUser {
+    fn display_name(&self) -> String {
+        self.global_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&self.username)
+            .to_string()
+    }
 }
 
 pub async fn exchange_token(
@@ -115,9 +130,11 @@ pub async fn exchange_token(
         }
     }
 
+    let name = user.display_name();
     let session_token = session::issue(
         &state.config.discord_client_secret,
         &user.id,
+        &name,
         guild_id,
         &request.instance_id,
         VIEWER_PURPOSE,
@@ -127,6 +144,8 @@ pub async fn exchange_token(
     Ok(Json(TokenResponse {
         access_token: token.access_token,
         session_token,
+        user_id: user.id,
+        name,
     }))
 }
 
@@ -149,6 +168,7 @@ pub async fn share_link(
     let publisher_token = session::issue(
         &state.config.discord_client_secret,
         &claims.user_id,
+        &claims.name,
         claims.guild_id.as_deref(),
         &claims.room,
         PUBLISHER_PURPOSE,

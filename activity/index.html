@@ -3,52 +3,53 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Discord Activity Screen Share</title>
+    <title>Discast</title>
   </head>
-  <body>
-    <main>
-      <h1>Discord Activity Screen Share</h1>
-      <p id="status">Connecting to Discord...</p>
+  <body class="bg-slate-950 text-slate-100 antialiased">
+    <main class="mx-auto flex h-dvh w-full max-w-7xl flex-col gap-3 overflow-hidden px-3 py-3 sm:px-4">
+      <header class="flex shrink-0 items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h1 class="truncate text-base font-semibold tracking-tight">Discast</h1>
+          <p id="status" class="truncate text-xs text-slate-400">Connecting to Discord...</p>
+        </div>
+        <details class="relative text-xs text-slate-400">
+          <summary class="cursor-pointer rounded-md px-2 py-1 hover:bg-slate-800">Session</summary>
+          <dl class="absolute right-0 z-20 mt-2 w-72 space-y-2 rounded-lg border border-slate-800 bg-slate-900 p-3 shadow-xl">
+            <div><dt class="text-slate-500">Instance ID</dt><dd id="instance-id" class="break-all font-mono">-</dd></div>
+            <div><dt class="text-slate-500">Channel ID</dt><dd id="channel-id" class="break-all font-mono">-</dd></div>
+            <div><dt class="text-slate-500">Guild ID</dt><dd id="guild-id" class="break-all font-mono">-</dd></div>
+            <div><dt class="text-slate-500">Platform</dt><dd id="platform" class="font-mono">-</dd></div>
+            <div><dt class="text-slate-500">SDK version</dt><dd id="sdk-version" class="font-mono">-</dd></div>
+            <div><dt class="text-slate-500">Participants</dt><dd><ul id="participants" class="space-y-1"></ul></dd></div>
+          </dl>
+        </details>
+      </header>
 
-      <dl>
-        <div>
-          <dt>Instance ID</dt>
-          <dd id="instance-id">-</dd>
+      <section id="viewer-section" class="flex min-h-0 flex-1 gap-3">
+        <div id="stage" class="stage relative min-h-0 flex-1" data-count="0">
+          <div id="empty-state" class="flex h-full min-h-0 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-800 bg-slate-900/60 px-6 text-center">
+            <p class="text-2xl font-semibold text-slate-100">Nobody is sharing yet</p>
+            <p class="max-w-md text-base text-slate-400">When someone shares their screen, it appears here. Several people can share at the same time, click a tile to pin it.</p>
+          </div>
         </div>
-        <div>
-          <dt>Channel ID</dt>
-          <dd id="channel-id">-</dd>
-        </div>
-        <div>
-          <dt>Guild ID</dt>
-          <dd id="guild-id">-</dd>
-        </div>
-        <div>
-          <dt>Platform</dt>
-          <dd id="platform">-</dd>
-        </div>
-        <div>
-          <dt>SDK version</dt>
-          <dd id="sdk-version">-</dd>
-        </div>
-      </dl>
 
-      <section id="viewer-section">
-        <canvas id="screen" width="1280" height="720"></canvas>
-        <p id="video-status">Waiting for a shared screen...</p>
-        <button id="share-button" type="button">Share my screen</button>
-        <button id="sound-button" type="button">Enable sound</button>
+        <div class="flex w-40 shrink-0 flex-col gap-2">
+          <button id="share-button" type="button" class="rounded-lg bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-400 disabled:cursor-default disabled:bg-emerald-600">Share my screen</button>
+          <button id="sound-button" type="button" class="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-700 disabled:cursor-default disabled:opacity-60">Enable sound</button>
+          <button id="stats-button" type="button" class="rounded-lg bg-slate-800 px-3 py-2 text-sm text-slate-300 transition hover:bg-slate-700" aria-pressed="false">Stats</button>
+          <p id="video-status" class="text-xs leading-relaxed text-slate-400">Waiting for a shared screen...</p>
+        </div>
       </section>
 
-      <section id="share-section" hidden>
-        <button id="start-share-button" type="button">Start sharing</button>
-        <button id="stop-share-button" type="button" hidden>Stop sharing</button>
-        <p id="share-status">Ready to share this screen to the Activity.</p>
+      <section id="share-section" hidden class="flex flex-1 flex-col items-center justify-center gap-4 rounded-xl border border-slate-800 bg-slate-900/60 px-6 py-16 text-center">
+        <p id="share-status" class="max-w-md text-sm text-slate-300">Ready to share this screen to the Activity.</p>
+        <div class="flex gap-2">
+          <button id="start-share-button" type="button" class="rounded-lg bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-400">Start sharing</button>
+          <button id="stop-share-button" type="button" hidden class="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose-500">Stop sharing</button>
+        </div>
       </section>
 
-      <h2>Participants</h2>
-      <ul id="participants"></ul>
-      <p id="error" role="alert"></p>
+      <p id="error" role="alert" class="text-sm text-rose-400"></p>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
